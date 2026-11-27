@@ -1,0 +1,174 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>两层小楼 · 模型预览</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; color: #283a35; background: #e8ede8; font: 14px/1.5 system-ui, sans-serif; }
+    canvas { display: block; width: 100%; height: 100dvh; touch-action: none; }
+    header { position: absolute; top: 28px; left: 32px; pointer-events: none; }
+    h1 { margin: 6px 0; font-size: 26px; font-weight: 600; letter-spacing: 2px; }
+    .eyebrow { font-size: 11px; letter-spacing: 3px; color: #688175; }
+    p { margin: 0; color: #64766c; }
+    aside { position: absolute; bottom: 28px; left: 32px; padding: 18px; max-width: calc(100% - 32px); background: #fffffff0; border: 1px solid #d5dfd6; border-radius: 12px; }
+    nav { display: flex; gap: 6px; margin-bottom: 14px; }
+    button { border: 1px solid #d6dfd6; border-radius: 6px; background: #fff; color: #40574a; padding: 8px 15px; font: inherit; cursor: pointer; }
+    button.active { background: #345b48; color: #fff; border-color: #345b48; }
+    button:hover { filter: brightness(.94); }
+    button:focus-visible, input:focus-visible { outline: 2px solid #6b9e81; outline-offset: 3px; }
+    .toggles { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
+    label { display: flex; gap: 5px; align-items: center; cursor: pointer; }
+    input { accent-color: #345b48; }
+    #reset { padding: 4px 10px; margin-left: auto; }
+    #status { margin-top: 12px; font-size: 12px; color: #748579; }
+    footer { position: absolute; right: 28px; bottom: 30px; font-size: 12px; color: #64766c; pointer-events: none; }
+    @media (max-width: 600px) {
+      header { top: 20px; left: 20px; }
+      h1 { font-size: 22px; }
+      aside { left: 16px; bottom: 40px; padding: 14px; }
+      footer { bottom: 12px; right: 18px; font-size: 11px; }
+    }
+  </style>
+  <script type="importmap">
+    { "imports": {
+      "three": "./vendor/three.module.js",
+      "three/addons/": "./vendor/addons/"
+    } }
+  </script>
+</head>
+<body>
+  <header>
+    <div class="eyebrow">HOUSE / 001</div>
+    <h1>两层小楼</h1>
+    <p>10 × 8 m · 左侧车库 · 相邻独立入户</p>
+  </header>
+  <canvas aria-label="可旋转、缩放的两层小楼三维模型"></canvas>
+  <aside>
+    <nav aria-label="楼层视图">
+      <button data-floor="all" class="active" aria-pressed="true">整栋</button>
+      <button data-floor="1" aria-pressed="false">一层</button>
+      <button data-floor="2" aria-pressed="false">二层</button>
+    </nav>
+    <div class="toggles">
+      <label><input id="roof" type="checkbox" checked>屋顶</label>
+      <label><input id="walls" type="checkbox" checked>外墙</label>
+      <label><input id="garage" type="checkbox">打开车库</label>
+      <button id="reset">复位</button>
+    </div>
+    <div id="status" role="status">正在加载模型…</div>
+  </aside>
+  <footer>拖动旋转 · 滚轮缩放 · 右键平移</footer>
+  <script type="module">
+    import * as THREE from 'three';
+    import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+    import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+
+    const canvas = document.querySelector('canvas');
+    const status = document.querySelector('#status');
+    const roofToggle = document.querySelector('#roof');
+    const wallsToggle = document.querySelector('#walls');
+    const garageToggle = document.querySelector('#garage');
+    const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+    renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.25;
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color('#e8ede8');
+    const camera = new THREE.PerspectiveCamera(42, 1, .1, 150);
+    const controls = new OrbitControls(camera, canvas);
+    controls.enableDamping = true;
+    controls.minDistance = 2;
+    controls.maxDistance = 48;
+    controls.maxPolarAngle = Math.PI / 2 - .02;
+    scene.add(new THREE.HemisphereLight(0xffffff, 0x8b9986, 2.5));
+    const sun = new THREE.DirectionalLight(0xfff3df, 3.5);
+    sun.position.set(-8, 16, 10);
+    sun.castShadow = true;
+    sun.shadow.mapSize.set(2048, 2048);
+    Object.assign(sun.shadow.camera, { left: -12, right: 12, top: 12, bottom: -12, far: 50 });
+    sun.shadow.normalBias = .035;
+    scene.add(sun);
+    const ground = new THREE.Mesh(new THREE.PlaneGeometry(200, 200), new THREE.MeshStandardMaterial({ color: '#d9e0d5', roughness: 1 }));
+    ground.rotation.x = -Math.PI / 2;
+    ground.position.y = -.36;
+    ground.receiveShadow = true;
+    scene.add(ground);
+    const grid = new THREE.GridHelper(26, 26, 0xb3c1b0, 0xcbd5c7);
+    grid.position.y = -.35;
+    grid.material.transparent = true;
+    grid.material.opacity = .35;
+    scene.add(grid);
+
+    let house;
+    let floor = 'all';
+    function resetView() {
+      const height = floor === '2' ? 4.3 : floor === '1' ? 1 : 2.4;
+      controls.target.set(0, height, 0);
+      const scale = Math.max(1, .95 / camera.aspect);
+      camera.position.set(15 * scale, height + 11 * scale, 18 * scale);
+      controls.update();
+    }
+    function updateView() {
+      if (!house) return;
+      house.getObjectByName('Floor_1').visible = floor !== '2';
+      house.getObjectByName('Floor_2').visible = floor !== '1';
+      house.getObjectByName('Roof').visible = floor === 'all' && roofToggle.checked;
+      roofToggle.disabled = floor !== 'all';
+      house.traverse(object => {
+        if (/^(Walls_|Windows_|Entry_door|Facade_trim)/.test(object.name)) {
+          object.visible = wallsToggle.checked;
+        }
+      });
+      const garageDoor = house.getObjectByName('Garage_door');
+      if (garageDoor) garageDoor.visible = wallsToggle.checked && !garageToggle.checked;
+      garageToggle.disabled = floor === '2';
+      status.textContent = floor === 'all' ? '模型已加载 · 1 单位 = 1 米' : `${floor === '1' ? '一' : '二'}层独立查看 · 取消外墙可查看室内`;
+    }
+    new GLTFLoader().load('./house.glb', gltf => {
+      house = gltf.scene;
+      house.traverse(object => {
+        if (object.isMesh) {
+          object.castShadow = !object.name.endsWith('_glass');
+          object.receiveShadow = true;
+        }
+      });
+      scene.add(house);
+      updateView();
+    }, undefined, error => {
+      console.error(error);
+      status.textContent = '模型加载失败：请通过本地 HTTP 服务打开，并确认 house.glb 在同一目录。';
+    });
+    document.querySelectorAll('[data-floor]').forEach(button => {
+      button.addEventListener('click', () => {
+        floor = button.dataset.floor;
+        document.querySelectorAll('[data-floor]').forEach(item => {
+          item.classList.toggle('active', item === button);
+          item.setAttribute('aria-pressed', String(item === button));
+        });
+        updateView();
+        resetView();
+      });
+    });
+    roofToggle.addEventListener('change', updateView);
+    wallsToggle.addEventListener('change', updateView);
+    garageToggle.addEventListener('change', updateView);
+    document.querySelector('#reset').addEventListener('click', resetView);
+    function resize() {
+      renderer.setSize(innerWidth, innerHeight);
+      camera.aspect = innerWidth / innerHeight;
+      camera.updateProjectionMatrix();
+      resetView();
+    }
+    addEventListener('resize', resize);
+    resize();
+    renderer.setAnimationLoop(() => {
+      controls.update();
+      renderer.render(scene, camera);
+    });
+  </script>
+</body>
+</html>
