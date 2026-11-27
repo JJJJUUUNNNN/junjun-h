@@ -23,12 +23,34 @@
     input { accent-color: #345b48; }
     #reset { padding: 4px 10px; margin-left: auto; }
     #status { margin-top: 12px; font-size: 12px; color: #748579; }
+    #walk { margin-bottom: 10px; }
+    #aim { display:none; position:absolute; left:50%; top:50%; color:#fff; text-shadow:0 1px 3px #000; pointer-events:none; }
+    #walk-pad { display:none; position:absolute; right:24px; bottom:70px; grid-template-columns:repeat(3,44px); gap:5px; user-select:none; touch-action:none; }
+    #walk-pad button { padding:12px 0; touch-action:none; }
+    body.walking #aim { display:block; }
+    body.walking #walk-pad { display:grid; }
+    body.walking nav, body.walking .toggles, body.walking header { display:none; }
+    body.walking aside { bottom:20px; left:16px; max-width:calc(100% - 160px); padding:12px; }
+    body.walking #walk { padding:7px 10px; margin-bottom:0; }
+    body.walking #status { margin-top:8px; }
+    body.walking footer { display:none; }
     footer { position: absolute; right: 28px; bottom: 30px; font-size: 12px; color: #64766c; pointer-events: none; }
     @media (max-width: 600px) {
       header { top: 20px; left: 20px; }
       h1 { font-size: 22px; }
       aside { left: 16px; bottom: 40px; padding: 14px; }
-      footer { bottom: 12px; right: 18px; font-size: 11px; }
+      #walk { margin-bottom: 10px; }
+    #aim { display:none; position:absolute; left:50%; top:50%; color:#fff; text-shadow:0 1px 3px #000; pointer-events:none; }
+    #walk-pad { display:none; position:absolute; right:24px; bottom:70px; grid-template-columns:repeat(3,44px); gap:5px; user-select:none; touch-action:none; }
+    #walk-pad button { padding:12px 0; touch-action:none; }
+    body.walking #aim { display:block; }
+    body.walking #walk-pad { display:grid; }
+    body.walking nav, body.walking .toggles, body.walking header { display:none; }
+    body.walking aside { bottom:20px; left:16px; max-width:calc(100% - 160px); padding:12px; }
+    body.walking #walk { padding:7px 10px; margin-bottom:0; }
+    body.walking #status { margin-top:8px; }
+    body.walking footer { display:none; }
+    footer { bottom: 12px; right: 18px; font-size: 11px; }
     }
   </style>
   <script type="importmap">
@@ -46,6 +68,7 @@
   </header>
   <canvas aria-label="可旋转、缩放的两层小楼三维模型"></canvas>
   <aside>
+    <button id="walk">进入小楼 · 自由行走</button>
     <nav aria-label="楼层视图">
       <button data-floor="all" class="active" aria-pressed="true">整栋</button>
       <button data-floor="1" aria-pressed="false">一层</button>
@@ -62,6 +85,8 @@
     </div>
     <div id="status" role="status">正在加载模型…</div>
   </aside>
+  <div id="aim">＋</div>
+  <div id="walk-pad" aria-label="行走方向"><span></span><button data-key="KeyW" aria-label="向前走">↑</button><span></span><button data-key="KeyA" aria-label="向左走">←</button><button data-key="KeyS" aria-label="向后走">↓</button><button data-key="KeyD" aria-label="向右走">→</button></div>
   <footer>拖动旋转 · 滚轮缩放 · 右键平移</footer>
   <script type="module">
     import * as THREE from 'three';
@@ -109,10 +134,12 @@
     grid.material.opacity = .35;
     scene.add(grid);
 
+    let walking = false;
     let house;
     let floor = 'all';
     let entryLivingSide = false;
     function resetView() {
+      if (walking) return;
       if (floor === 'entry') {
         const scale = Math.max(1, .82 / camera.aspect);
         const target = entryLivingSide ? [.71, 1.35, 1.95] : [2, 1, 2.65];
@@ -161,11 +188,188 @@
         }
       });
       scene.add(house);
+      prepareWalkthrough();
       updateView();
     }, undefined, error => {
       console.error(error);
       status.textContent = '模型加载失败：请通过本地 HTTP 服务打开，并确认 house.glb 在同一目录。';
     });
+
+    const walkButton = document.querySelector('#walk');
+    const keys = new Set();
+    const doors = [];
+    const barriers = [];
+    const surfaces = [];
+    const ray = new THREE.Raycaster();
+    const direction = new THREE.Vector3();
+    const up = new THREE.Vector3(0, 1, 0);
+    let yaw = 0, pitch = 0, footHeight = 0;
+    let drag;
+    const eyeHeight = 1.65, radius = .18;
+    function registerDoor(label, names, hinge, angle = 0, slide = null) {
+      const meshes = names.map(name => house.getObjectByName(name)).filter(Boolean);
+      if (!meshes.length) return;
+      house.updateMatrixWorld(true);
+      const pivot = new THREE.Group();
+      pivot.position.set(...hinge);
+      house.add(pivot);
+      pivot.updateMatrixWorld(true);
+      meshes.forEach(mesh => pivot.attach(mesh));
+      // Existing room leaves were modelled open; rotate them back to closed.
+      pivot.rotation.y = angle;
+      pivot.updateMatrixWorld(true);
+      const door = { label, pivot, meshes, closed: pivot.position.clone(), angle, slide, progress: 0, target: 0 };
+      meshes.forEach(mesh => mesh.traverse(child => { child.userData.door = door; }));
+      doors.push(door);
+    }
+    function prepareWalkthrough() {
+      registerDoor('入户门', ['Door_leaf', 'Door_handle'], [.09, 0, 3.89]);
+      registerDoor('后院门', ['Garden_door_bottom', 'Garden_door_glass', 'Garden_door_handle', 'Garden_door_jamb', 'Garden_door_jamb.001', 'Garden_door_rail', 'Garden_door_rail.001', 'Garden_door_rail.002'], [.09, 0, -3.89]);
+      for (const [i, x] of [[1,-3.38],[2,-.92],[3,1.54]]) {
+        registerDoor(`房间${i}的门`, [`Bedroom_${i}_door_open_leaf`, `Bedroom_${i}_door_handle`], [x, 3.2, 1.19], -Math.PI/2);
+      }
+      registerDoor('主卧门', ['Master_entry_open_leaf','Master_entry_handle'], [.35,3.2,.03], -Math.PI/2);
+      registerDoor('衣帽间门', ['Wardrobe_open_door'], [-.4,3.2,-1.25], Math.PI/2);
+      registerDoor('浴室移门', ['Bathroom_entry_sliding_door_open'], [-2.025,3.2,-.70], 0, [0,0,-.92]);
+      // Relocate the previously open sliding panel to its closed position.
+      const bathDoor = doors.find(door => door.label === '浴室移门');
+      bathDoor.meshes[0].position.z += .92;
+      registerDoor('干湿区玻璃门', ['Wet_zone_sliding_glass_door','Wet_zone_door_pull'], [-3.05,3.2,-1.675], 0, [-.90,0,0]);
+      registerDoor('车库内门', ['Garage_internal_door'], [-.25,0,-1.9], -Math.PI/2);
+      const garage = house.getObjectByName('Garage_door');
+      registerDoor('车库卷帘门', garage.children.filter(o => !o.name.startsWith('Garage_door_track')).map(o => o.name), [0,0,0], 0, [0,2.65,0]);
+      house.updateMatrixWorld(true);
+      house.traverse(mesh => {
+        if (!mesh.isMesh || mesh.userData.door) return;
+        if (/^(Ground_slab|Upper_slab|Stair_\d|Rear_door_step|Entry_step|Garage_ramp|Courtyard.*pav|Shade_patio)/i.test(mesh.name)) surfaces.push(mesh);
+        // Use each actual wall segment, preserving the model's door openings.
+        let node = mesh;
+        while (node && node !== house) {
+          if (/^(Walls_|Windows_|Upper_internal_partitions|Entry_privacy_screen|Garage_partition|Garage_rear_wall)/.test(node.name)) {
+            barriers.push(new THREE.Box3().setFromObject(mesh));
+            break;
+          }
+          node = node.parent;
+        }
+      });
+      // Furniture remains solid at walking height, without blocking floors or ceilings.
+      for (const name of ['Entry_coat_cupboard','Entry_shoe_rack','Entry_shoe_bench','Entry_parcel_drop','Imported_garage_car','Master_bed_frame','Wardrobe_back_panel','Wardrobe_drawers','Vanity_cabinet','Smart_toilet_bowl','Soaking_bathtub_open_bowl','Bedroom_1_bed_base','Bedroom_2_bed_base','Bedroom_3_bed_base','Wet_zone_fixed_glass','Wet_zone_fixed_end']) {
+        const object = house.getObjectByName(name);
+        if (object) barriers.push(new THREE.Box3().setFromObject(object));
+      }
+    }
+    function intersects(box, position, height) {
+      return box.max.y > height + .20 && box.min.y < height + 1.55 &&
+        position.x > box.min.x-radius && position.x < box.max.x+radius &&
+        position.z > box.min.z-radius && position.z < box.max.z+radius;
+    }
+    function blocked(position, height) {
+      if (barriers.some(box => intersects(box, position, height))) return true;
+      return doors.some(door => door.meshes.some(mesh => intersects(new THREE.Box3().setFromObject(mesh), position, height)));
+    }
+    function support(position) {
+      ray.set(new THREE.Vector3(position.x, footHeight+.24, position.z), new THREE.Vector3(0,-1,0));
+      ray.far = .65;
+      const hits = ray.intersectObjects(surfaces, false);
+      if (hits.length) return hits[0].point.y;
+      // The outdoor ground surrounds the house. Upstairs requires a real floor.
+      if (footHeight < .3 && (Math.abs(position.x)>5 || Math.abs(position.z)>4)) return 0;
+      return null;
+    }
+    function look() {
+      camera.rotation.order = 'YXZ';
+      camera.rotation.set(pitch, yaw, 0);
+    }
+    function toggleWalk() {
+      if (!house) return;
+      walking = !walking;
+      keys.clear();
+      controls.enabled = !walking;
+      walkButton.blur();
+      document.body.classList.toggle('walking', walking);
+      walkButton.textContent = walking ? '退出行走 · 返回全景' : '进入小楼 · 自由行走';
+      if (walking) {
+        floor = 'all'; roofToggle.checked = true; wallsToggle.checked = true; garageToggle.checked = false;
+        updateView();
+        camera.fov = 65; camera.near = .04;
+        camera.position.set(.7, eyeHeight, 5.8);
+        yaw = 0; pitch = 0; footHeight = 0; look();
+        grid.visible = false;
+        status.textContent = 'WASD / 方向键行走 · 拖动画面环顾 · 点击门或对准门按 E 开关';
+        document.querySelector('footer').textContent = '沿楼梯可上二楼 · Esc 返回全景';
+      } else {
+        camera.fov = 42; camera.near = .1; grid.visible = true;
+        updateView(); resetView();
+        document.querySelector('footer').textContent = '拖动旋转 · 滚轮缩放 · 右键平移';
+      }
+      camera.updateProjectionMatrix();
+    }
+    function useDoor(x=innerWidth/2, y=innerHeight/2) {
+      if (!walking) return;
+      camera.updateMatrixWorld(true);
+      ray.setFromCamera(new THREE.Vector2(x/innerWidth*2-1, 1-y/innerHeight*2), camera);
+      ray.far = 2.8;
+      const hits = ray.intersectObject(house, true);
+      // The first visible surface must be a door: no opening doors through walls.
+      const hit = hits.find(hit => { let o=hit.object; while(o) { if(!o.visible) return false; o=o.parent; } return true; });
+      const door = hit?.object.userData.door;
+      if (door) { door.target = door.target ? 0 : 1; status.textContent = `${door.label} · ${door.target ? '正在打开' : '正在关闭'}`; }
+    }
+    walkButton.addEventListener('click', toggleWalk);
+    addEventListener('keydown', event => {
+      if (!walking || event.target.closest('input')) return;
+      if (['KeyW','KeyA','KeyS','KeyD','ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(event.code)) { event.preventDefault(); keys.add(event.code); }
+      if (event.code === 'KeyE' && !event.repeat) useDoor();
+      if (event.code === 'Escape') toggleWalk();
+    });
+    addEventListener('keyup', event => keys.delete(event.code));
+    addEventListener('blur', () => { keys.clear(); drag = null; });
+    canvas.addEventListener('pointerdown', event => {
+      if (!walking) return;
+      drag = {x:event.clientX,y:event.clientY,travel:0}; canvas.setPointerCapture(event.pointerId);
+    });
+    canvas.addEventListener('pointermove', event => {
+      if (!walking || !drag) return;
+      const dx=event.clientX-drag.x, dy=event.clientY-drag.y;
+      drag.travel += Math.abs(dx)+Math.abs(dy); drag.x=event.clientX; drag.y=event.clientY;
+      yaw -= dx*.004; pitch = THREE.MathUtils.clamp(pitch-dy*.004,-1.35,1.35); look();
+    });
+    canvas.addEventListener('pointerup', event => { if (drag?.travel < 6) useDoor(event.clientX,event.clientY); drag=null; });
+    canvas.addEventListener('pointercancel', () => { drag=null; });
+    document.querySelectorAll('[data-key]').forEach(button => {
+      button.addEventListener('pointerdown', event => { event.preventDefault(); button.setPointerCapture(event.pointerId); keys.add(button.dataset.key); });
+      for (const name of ['pointerup','pointercancel','lostpointercapture']) button.addEventListener(name, () => keys.delete(button.dataset.key));
+    });
+    function animateWalk(dt) {
+      doors.forEach(door => {
+        if (door.progress === door.target) return;
+        const previous = door.progress;
+        door.progress = THREE.MathUtils.clamp(previous+Math.sign(door.target-previous)*dt*1.6,0,1);
+        const apply = () => {
+          const eased = door.progress*door.progress*(3-2*door.progress);
+          if (door.slide) door.pivot.position.copy(door.closed).addScaledVector(new THREE.Vector3(...door.slide), eased);
+          else door.pivot.rotation.y = door.angle + Math.PI/2*eased;
+          door.pivot.updateMatrixWorld(true);
+        };
+        apply();
+        if (walking && door.meshes.some(mesh => intersects(new THREE.Box3().setFromObject(mesh),camera.position,footHeight))) {
+          door.progress=previous; apply(); door.target=previous;
+          status.textContent='门边有人，请退后一点再开关门';
+        }
+      });
+      if (!walking) return;
+      const x=Number(keys.has('KeyD')||keys.has('ArrowRight'))-Number(keys.has('KeyA')||keys.has('ArrowLeft'));
+      const z=Number(keys.has('KeyS')||keys.has('ArrowDown'))-Number(keys.has('KeyW')||keys.has('ArrowUp'));
+      direction.set(x,0,z).normalize().applyAxisAngle(up,yaw).multiplyScalar(dt*1.7);
+      for (const axis of ['x','z']) {
+        const next=camera.position.clone(); next[axis]+=direction[axis];
+        const height=support(next);
+        if (height!==null && !blocked(next,height)) { camera.position[axis]=next[axis]; footHeight=height; }
+      }
+      camera.position.y=footHeight+eyeHeight;
+    }
+    let lastTime = performance.now();
+
     document.querySelectorAll('[data-floor]').forEach(button => {
       button.addEventListener('click', () => {
         floor = button.dataset.floor;
@@ -196,7 +400,10 @@
     addEventListener('resize', resize);
     resize();
     renderer.setAnimationLoop(() => {
-      controls.update();
+      const now = performance.now();
+      animateWalk(Math.min((now-lastTime)/1000,.04));
+      lastTime = now;
+      if (!walking) controls.update();
       renderer.render(scene, camera);
     });
   </script>
