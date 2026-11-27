@@ -42,7 +42,7 @@
   <header>
     <div class="eyebrow">HOUSE / 001</div>
     <h1>两层小楼</h1>
-    <p>10 × 8 m · 左侧车库 · 相邻独立入户</p>
+    <p>左侧车库 · 独立入户 · 后院树下乘凉</p>
   </header>
   <canvas aria-label="可旋转、缩放的两层小楼三维模型"></canvas>
   <aside>
@@ -50,6 +50,7 @@
       <button data-floor="all" class="active" aria-pressed="true">整栋</button>
       <button data-floor="1" aria-pressed="false">一层</button>
       <button data-floor="2" aria-pressed="false">二层</button>
+      <button data-floor="yard" aria-pressed="false">后院</button>
     </nav>
     <div class="toggles">
       <label><input id="roof" type="checkbox" checked>屋顶</label>
@@ -82,14 +83,16 @@
     const controls = new OrbitControls(camera, canvas);
     controls.enableDamping = true;
     controls.minDistance = 2;
-    controls.maxDistance = 48;
+    controls.maxDistance = 75;
     controls.maxPolarAngle = Math.PI / 2 - .02;
     scene.add(new THREE.HemisphereLight(0xffffff, 0x8b9986, 2.5));
     const sun = new THREE.DirectionalLight(0xfff3df, 3.5);
-    sun.position.set(-8, 16, 10);
+    sun.position.set(-6, 20, -7);
+    sun.target.position.set(0, 0, -5);
+    scene.add(sun.target);
     sun.castShadow = true;
     sun.shadow.mapSize.set(2048, 2048);
-    Object.assign(sun.shadow.camera, { left: -12, right: 12, top: 12, bottom: -12, far: 50 });
+    Object.assign(sun.shadow.camera, { left: -18, right: 18, top: 18, bottom: -18, far: 70 });
     sun.shadow.normalBias = .035;
     scene.add(sun);
     const ground = new THREE.Mesh(new THREE.PlaneGeometry(200, 200), new THREE.MeshStandardMaterial({ color: '#d9e0d5', roughness: 1 }));
@@ -107,26 +110,30 @@
     let floor = 'all';
     function resetView() {
       const height = floor === '2' ? 4.3 : floor === '1' ? 1 : 2.4;
-      controls.target.set(0, height, 0);
+      const targetZ = floor === 'yard' ? -8.5 : floor === 'all' ? -3.4 : 0;
+      controls.target.set(0, height, targetZ);
       const scale = Math.max(1, .95 / camera.aspect);
-      camera.position.set(15 * scale, height + 11 * scale, 18 * scale);
+      const offset = floor === 'yard' ? [14, 10, -16] : floor === 'all' ? [22, 16, 27] : [15, 11, 18];
+      camera.position.set(offset[0] * scale, height + offset[1] * scale, targetZ + offset[2] * scale);
       controls.update();
     }
     function updateView() {
       if (!house) return;
       house.getObjectByName('Floor_1').visible = floor !== '2';
       house.getObjectByName('Floor_2').visible = floor !== '1';
-      house.getObjectByName('Roof').visible = floor === 'all' && roofToggle.checked;
-      roofToggle.disabled = floor !== 'all';
+      const outdoors = floor === 'all' || floor === 'yard';
+      house.getObjectByName('Roof').visible = outdoors && roofToggle.checked;
+      house.getObjectByName('Courtyard').visible = outdoors;
+      roofToggle.disabled = !outdoors;
       house.traverse(object => {
-        if (/^(Walls_|Windows_|Entry_door|Facade_trim)/.test(object.name)) {
+        if (/^(Walls_|Windows_|Entry_door|Garden_door|Facade_trim)/.test(object.name)) {
           object.visible = wallsToggle.checked;
         }
       });
       const garageDoor = house.getObjectByName('Garage_door');
       if (garageDoor) garageDoor.visible = wallsToggle.checked && !garageToggle.checked;
       garageToggle.disabled = floor === '2';
-      status.textContent = floor === 'all' ? '模型已加载 · 1 单位 = 1 米' : `${floor === '1' ? '一' : '二'}层独立查看 · 取消外墙可查看室内`;
+      status.textContent = floor === 'yard' ? '后院 · 大树、长椅与树荫下的茶桌' : floor === 'all' ? '模型已加载 · 1 单位 = 1 米' : `${floor === '1' ? '一' : '二'}层独立查看 · 取消外墙可查看室内`;
     }
     new GLTFLoader().load('./house.glb', gltf => {
       house = gltf.scene;
