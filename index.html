@@ -13,7 +13,7 @@
     .eyebrow { font-size: 11px; letter-spacing: 3px; color: #688175; }
     p { margin: 0; color: #64766c; }
     aside { position: absolute; bottom: 28px; left: 32px; padding: 18px; max-width: calc(100% - 32px); background: #fffffff0; border: 1px solid #d5dfd6; border-radius: 12px; }
-    nav { display: flex; gap: 6px; margin-bottom: 14px; }
+    nav { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 14px; }
     button { border: 1px solid #d6dfd6; border-radius: 6px; background: #fff; color: #40574a; padding: 8px 15px; font: inherit; cursor: pointer; }
     button.active { background: #345b48; color: #fff; border-color: #345b48; }
     button:hover { filter: brightness(.94); }
@@ -51,11 +51,13 @@
       <button data-floor="1" aria-pressed="false">一层</button>
       <button data-floor="2" aria-pressed="false">二层</button>
       <button data-floor="yard" aria-pressed="false">后院</button>
+      <button data-floor="entry" aria-pressed="false">玄关</button>
     </nav>
     <div class="toggles">
       <label><input id="roof" type="checkbox" checked>屋顶</label>
       <label><input id="walls" type="checkbox" checked>外墙</label>
       <label><input id="garage" type="checkbox">打开车库</label>
+      <button id="entry-side" hidden>看客厅侧</button>
       <button id="reset">复位</button>
     </div>
     <div id="status" role="status">正在加载模型…</div>
@@ -71,6 +73,7 @@
     const roofToggle = document.querySelector('#roof');
     const wallsToggle = document.querySelector('#walls');
     const garageToggle = document.querySelector('#garage');
+    const entrySideButton = document.querySelector('#entry-side');
     const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
     renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
     renderer.shadowMap.enabled = true;
@@ -108,7 +111,17 @@
 
     let house;
     let floor = 'all';
+    let entryLivingSide = false;
     function resetView() {
+      if (floor === 'entry') {
+        const scale = Math.max(1, .82 / camera.aspect);
+        const target = entryLivingSide ? [.71, 1.35, 1.95] : [2, 1, 2.65];
+        const offset = entryLivingSide ? [.8, 1, -3.4] : [5.5, 4.5, 6.2];
+        controls.target.set(...target);
+        camera.position.set(target[0] + offset[0] * scale, target[1] + offset[1] * scale, target[2] + offset[2] * scale);
+        controls.update();
+        return;
+      }
       const height = floor === '2' ? 4.3 : floor === '1' ? 1 : 2.4;
       const targetZ = floor === 'yard' ? -8.5 : floor === 'all' ? -3.4 : 0;
       controls.target.set(0, height, targetZ);
@@ -120,20 +133,24 @@
     function updateView() {
       if (!house) return;
       house.getObjectByName('Floor_1').visible = floor !== '2';
-      house.getObjectByName('Floor_2').visible = floor !== '1';
+      house.getObjectByName('Floor_2').visible = floor !== '1' && floor !== 'entry';
       const outdoors = floor === 'all' || floor === 'yard';
       house.getObjectByName('Roof').visible = outdoors && roofToggle.checked;
       house.getObjectByName('Courtyard').visible = outdoors;
       roofToggle.disabled = !outdoors;
+      const showWalls = floor !== 'entry' && wallsToggle.checked;
+      wallsToggle.disabled = floor === 'entry';
+      entrySideButton.hidden = floor !== 'entry';
+      entrySideButton.textContent = entryLivingSide ? '看入户侧' : '看客厅侧';
       house.traverse(object => {
         if (/^(Walls_|Windows_|Entry_door|Garden_door|Facade_trim)/.test(object.name)) {
-          object.visible = wallsToggle.checked;
+          object.visible = showWalls;
         }
       });
       const garageDoor = house.getObjectByName('Garage_door');
-      if (garageDoor) garageDoor.visible = wallsToggle.checked && !garageToggle.checked;
-      garageToggle.disabled = floor === '2';
-      status.textContent = floor === 'yard' ? '后院 · 大树、长椅与树荫下的茶桌' : floor === 'all' ? '模型已加载 · 1 单位 = 1 米' : `${floor === '1' ? '一' : '二'}层独立查看 · 取消外墙可查看室内`;
+      if (garageDoor) garageDoor.visible = showWalls && !garageToggle.checked;
+      garageToggle.disabled = floor === '2' || floor === 'entry';
+      status.textContent = floor === 'entry' ? (entryLivingSide ? '客厅侧 · 洞洞板、钥匙、口罩与手套' : '入户侧 · 外套柜、鞋架、换鞋长椅与快递台') : floor === 'yard' ? '后院 · 大树、长椅与树荫下的茶桌' : floor === 'all' ? '模型已加载 · 1 单位 = 1 米' : `${floor === '1' ? '一' : '二'}层独立查看 · 取消外墙可查看室内`;
     }
     new GLTFLoader().load('./house.glb', gltf => {
       house = gltf.scene;
@@ -152,6 +169,7 @@
     document.querySelectorAll('[data-floor]').forEach(button => {
       button.addEventListener('click', () => {
         floor = button.dataset.floor;
+        entryLivingSide = false;
         document.querySelectorAll('[data-floor]').forEach(item => {
           item.classList.toggle('active', item === button);
           item.setAttribute('aria-pressed', String(item === button));
@@ -163,6 +181,11 @@
     roofToggle.addEventListener('change', updateView);
     wallsToggle.addEventListener('change', updateView);
     garageToggle.addEventListener('change', updateView);
+    entrySideButton.addEventListener('click', () => {
+      entryLivingSide = !entryLivingSide;
+      updateView();
+      resetView();
+    });
     document.querySelector('#reset').addEventListener('click', resetView);
     function resize() {
       renderer.setSize(innerWidth, innerHeight);
