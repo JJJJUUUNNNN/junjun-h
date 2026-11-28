@@ -94,6 +94,7 @@
     import * as THREE from 'three';
     import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
     import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+    import { Reflector } from 'three/addons/objects/Reflector.js';
 
     const canvas = document.querySelector('canvas');
     const status = document.querySelector('#status');
@@ -186,7 +187,7 @@
       const garageDoor = house.getObjectByName('Garage_door');
       if (garageDoor) garageDoor.visible = showWalls && !garageToggle.checked;
       garageToggle.disabled = floor === '2' || floor === 'entry';
-      status.textContent = floor === 'roof' ? '屋顶露台 · 太阳能、玻璃阳光房与可收放遮阳棚' : floor === 'entry' ? (entryLivingSide ? '客厅侧 · 洞洞板、钥匙、口罩与手套' : '入户侧 · 外套柜、鞋架、换鞋长椅与快递台') : floor === 'yard' ? '后院 · 环院树木、泳池与大树下的休息区' : floor === 'all' ? '模型已加载 · 1 单位 = 1 米' : `${floor === '1' ? '一' : '二'}层独立查看 · 取消外墙可查看室内`;
+      status.textContent = floor === 'roof' ? '屋顶露台 · 露台书房、四块太阳能、花草与可收放遮阳棚' : floor === 'entry' ? (entryLivingSide ? '客厅侧 · 洞洞板、钥匙、口罩与手套' : '入户侧 · 外套柜、鞋架、换鞋长椅与快递台') : floor === 'yard' ? '后院 · 环院树木、泳池与大树下的休息区' : floor === '2' ? '二楼 · 主卧套间、儿童房、运动房与公共卫浴' : floor === 'all' ? '模型已加载 · 1 单位 = 1 米' : `${floor === '1' ? '一' : '二'}层独立查看 · 取消外墙可查看室内`;
     }
     new GLTFLoader().load('./house.glb', gltf => {
       house = gltf.scene;
@@ -197,6 +198,16 @@
         }
       });
       scene.add(house);
+      const mirrorPanel = house.getObjectByName('Gym_full_wall_mirror');
+      if (mirrorPanel) {
+        const reflection = new Reflector(new THREE.PlaneGeometry(2.42, 2.32), { color: 0xe8eeeb, textureWidth: 768, textureHeight: 768, clipBias: .003 });
+        reflection.position.copy(mirrorPanel.position);
+        reflection.position.x += .012;
+        reflection.rotation.y = Math.PI / 2;
+        reflection.name = 'Gym_mirror_reflection';
+        mirrorPanel.parent.add(reflection);
+        mirrorPanel.visible = false;
+      }
       prepareWalkthrough();
       updateView();
     }, undefined, error => {
@@ -244,12 +255,13 @@
     function prepareWalkthrough() {
       awning = house.getObjectByName('Retractable_awning');
       awning.traverse(object => { object.userData.awning = true; });
-      registerDoor('阳光房门', ['Sunroom_door_glass','Sunroom_door_stile','Sunroom_door_stile.001','Sunroom_door_rail','Sunroom_door_rail.001','Sunroom_door_handle'], [-2.37,6.46,-.14]);
+      registerDoor('露台书房门', ['Sunroom_door_glass','Sunroom_door_stile','Sunroom_door_stile.001','Sunroom_door_rail','Sunroom_door_rail.001','Sunroom_door_handle'], [-2.37,6.46,-.14]);
       registerDoor('入户门', ['Door_leaf', 'Door_handle'], [.09, 0, 3.89]);
       registerDoor('后院门', ['Garden_door_bottom', 'Garden_door_glass', 'Garden_door_handle', 'Garden_door_jamb', 'Garden_door_jamb.001', 'Garden_door_rail', 'Garden_door_rail.001', 'Garden_door_rail.002'], [.09, 0, -3.89]);
-      for (const [i, x] of [[1,-3.38],[2,-.92],[3,1.54]]) {
-        registerDoor(`房间${i}的门`, [`Bedroom_${i}_door_open_leaf`, `Bedroom_${i}_door_handle`], [x, 3.2, 1.19], -Math.PI/2);
+      for (const [i, x] of [[1,-3.38],[2,-.92]]) {
+        registerDoor(i === 1 ? '儿童房门' : '运动房门', [`Bedroom_${i}_door_open_leaf`, `Bedroom_${i}_door_handle`], [x, 3.2, 1.19], -Math.PI/2);
       }
+      registerDoor('公共卫浴移门', ['Public_bath_sliding_door','Public_bath_door_pull'], [1.1,3.2,1.10], 0, [.70,0,0]);
       registerDoor('主卧门', ['Master_entry_open_leaf','Master_entry_handle'], [.35,3.2,.03], -Math.PI/2);
       registerDoor('衣帽间门', ['Wardrobe_open_door'], [-.4,3.2,-1.25], Math.PI/2);
       registerDoor('浴室移门', ['Bathroom_entry_sliding_door_open'], [-2.025,3.2,-.70], 0, [0,0,-.92]);
@@ -267,7 +279,7 @@
         // Use each actual wall segment, preserving the model's door openings.
         let node = mesh;
         while (node && node !== house) {
-          if (/^(Walls_|Windows_|Upper_internal_partitions|Entry_privacy_screen|Garage_partition|Garage_rear_wall|Garden_boundary|Boundary_tree_trunk|Roof_parapet|Sunroom_side_glass|Sunroom_rear_glass|Sunroom_front_)/.test(node.name)) {
+          if (/^(Walls_|Windows_|Upper_internal_partitions|Entry_privacy_screen|Garage_partition|Garage_rear_wall|Garden_boundary|Boundary_tree_trunk|Roof_parapet|Study_solid_|Sunroom_side_glass|Sunroom_rear_glass|Sunroom_front_)/.test(node.name)) {
             barriers.push(new THREE.Box3().setFromObject(mesh));
             break;
           }
@@ -275,7 +287,7 @@
         }
       });
       // Furniture remains solid at walking height, without blocking floors or ceilings.
-      for (const name of ['Entry_coat_cupboard','Entry_shoe_rack','Entry_shoe_bench','Entry_parcel_drop','Imported_garage_car','Master_bed_frame','Wardrobe_back_panel','Wardrobe_drawers','Vanity_cabinet','Smart_toilet_bowl','Soaking_bathtub_open_bowl','Bedroom_1_bed_base','Bedroom_2_bed_base','Bedroom_3_bed_base','Wet_zone_fixed_glass','Wet_zone_fixed_end']) {
+      for (const name of ['Entry_coat_cupboard','Entry_shoe_rack','Entry_shoe_bench','Entry_parcel_drop','Imported_garage_car','Master_bed_frame','Wardrobe_back_panel','Wardrobe_drawers','Vanity_cabinet','Smart_toilet_bowl','Soaking_bathtub_open_bowl','Bedroom_1_bed_base','Gym_exercise_bike','Gym_adjustable_bench','Gym_dumbbell_rack','Child_desk','Child_chair_seat','Child_chair_back','Public_vanity','Public_toilet_bowl','Public_toilet_cistern','Study_desk','Study_bookshelf_back','Study_bookshelf_side','Study_bookshelf_side.001','Sunroom_sofa_base','Roof_flower_planter_1','Roof_flower_planter_2','Wet_zone_fixed_glass','Wet_zone_fixed_end']) {
         const object = house.getObjectByName(name);
         if (object) barriers.push(new THREE.Box3().setFromObject(object));
       }
