@@ -125,7 +125,12 @@
     Object.assign(sun.shadow.camera, { left: -18, right: 18, top: 18, bottom: -18, far: 70 });
     sun.shadow.normalBias = .035;
     scene.add(sun);
-    const ground = new THREE.Mesh(new THREE.PlaneGeometry(200, 200), new THREE.MeshStandardMaterial({ color: '#d9e0d5', roughness: 1 }));
+    const groundShape = new THREE.Shape();
+    groundShape.moveTo(-100,-100); groundShape.lineTo(100,-100); groundShape.lineTo(100,100); groundShape.lineTo(-100,100); groundShape.closePath();
+    const poolHole = new THREE.Path();
+    poolHole.moveTo(2.25,6.6); poolHole.lineTo(2.25,10.9); poolHole.lineTo(4.25,10.9); poolHole.lineTo(4.25,6.6); poolHole.closePath();
+    groundShape.holes.push(poolHole);
+    const ground = new THREE.Mesh(new THREE.ShapeGeometry(groundShape), new THREE.MeshStandardMaterial({ color: '#d9e0d5', roughness: 1 }));
     ground.rotation.x = -Math.PI / 2;
     ground.position.y = -.36;
     ground.receiveShadow = true;
@@ -181,7 +186,7 @@
       const garageDoor = house.getObjectByName('Garage_door');
       if (garageDoor) garageDoor.visible = showWalls && !garageToggle.checked;
       garageToggle.disabled = floor === '2' || floor === 'entry';
-      status.textContent = floor === 'roof' ? '屋顶露台 · 太阳能、玻璃阳光房与可收放遮阳棚' : floor === 'entry' ? (entryLivingSide ? '客厅侧 · 洞洞板、钥匙、口罩与手套' : '入户侧 · 外套柜、鞋架、换鞋长椅与快递台') : floor === 'yard' ? '后院 · 大树、长椅与树荫下的茶桌' : floor === 'all' ? '模型已加载 · 1 单位 = 1 米' : `${floor === '1' ? '一' : '二'}层独立查看 · 取消外墙可查看室内`;
+      status.textContent = floor === 'roof' ? '屋顶露台 · 太阳能、玻璃阳光房与可收放遮阳棚' : floor === 'entry' ? (entryLivingSide ? '客厅侧 · 洞洞板、钥匙、口罩与手套' : '入户侧 · 外套柜、鞋架、换鞋长椅与快递台') : floor === 'yard' ? '后院 · 环院树木、泳池与大树下的休息区' : floor === 'all' ? '模型已加载 · 1 单位 = 1 米' : `${floor === '1' ? '一' : '二'}层独立查看 · 取消外墙可查看室内`;
     }
     new GLTFLoader().load('./house.glb', gltf => {
       house = gltf.scene;
@@ -262,7 +267,7 @@
         // Use each actual wall segment, preserving the model's door openings.
         let node = mesh;
         while (node && node !== house) {
-          if (/^(Walls_|Windows_|Upper_internal_partitions|Entry_privacy_screen|Garage_partition|Garage_rear_wall|Roof_parapet|Sunroom_side_glass|Sunroom_rear_glass|Sunroom_front_)/.test(node.name)) {
+          if (/^(Walls_|Windows_|Upper_internal_partitions|Entry_privacy_screen|Garage_partition|Garage_rear_wall|Garden_boundary|Boundary_tree_trunk|Roof_parapet|Sunroom_side_glass|Sunroom_rear_glass|Sunroom_front_)/.test(node.name)) {
             barriers.push(new THREE.Box3().setFromObject(mesh));
             break;
           }
@@ -281,6 +286,8 @@
         position.z > box.min.z-radius && position.z < box.max.z+radius;
     }
     function blocked(position, height) {
+      // Walking stops at the recessed pool edge; this preview has no swimming mode.
+      if (height < .5 && position.x > 2.25-radius && position.x < 4.25+radius && position.z > -10.9-radius && position.z < -6.6+radius) return true;
       if (barriers.some(box => intersects(box, position, height))) return true;
       return doors.some(door => door.meshes.some(mesh => intersects(new THREE.Box3().setFromObject(mesh), position, height)));
     }
